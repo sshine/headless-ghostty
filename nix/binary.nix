@@ -17,9 +17,9 @@
       release = {
         version = "0.1.0";
         hashes = {
-          "x86_64-linux" = lib.fakeHash;
-          "aarch64-linux" = lib.fakeHash;
-          "aarch64-darwin" = lib.fakeHash;
+          "x86_64-linux" = "sha256-DxpGQYHiGsjHc1lBzG2br3N6V2DZd2oM8tVIwXToXjA=";
+          "aarch64-linux" = "sha256-xSSzBSkF4U5xYuBmUITDJTygyO+SVoyi0GRUrqmfpJc=";
+          "aarch64-darwin" = "sha256-G1Mw9ohmwmKo84vBR6UAsBG4uqDNK99XXITQ1ipaC+M=";
         };
       };
 
