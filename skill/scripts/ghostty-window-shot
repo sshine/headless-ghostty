@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Open a private Ghostty window, run a command, capture that window by its
+# CGWindowID, then kill only the private instance. macOS only; fallback when
+# no libghostty-vt/headless-ghostty backend is installed.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+ghostty-window-shot — capture a private Ghostty window to PNG (macOS).
+
+Usage:
+  ghostty-window-shot --out PNG [options] -- command [args...]
+
+Options:
+  -o, --out FILE         PNG output path (required)
+  -w, --wait SECONDS     wait after the window appears (default: 3)
+  -t, --title NAME       unique window title (default: ghostty-shot-PID)
+  -c, --cwd DIR          working directory for the command (default: $PWD)
+      --patience SECONDS wait for the window to appear (default: 10)
+      --keep             leave the private Ghostty instance running
+  -h, --help             show this help
+
+Requires macOS, Ghostty.app, swift and screencapture. The window is created
+with `open -na Ghostty.app --args --initial-command=...`; only the new
+instance PID is killed on exit. Use headless-ghostty/libghostty-vt for CI.
+EOF
+}
+
+die() {
+	printf 'ghostty-window-shot: %s\n' "$*" >&2
+	exit 1
+}
+
+out=
+wait_secs=3
+title="ghostty-shot-$$"
+cwd=$PWD
+patience=10
+keep=0
+
+while (($#)); do
+	case $1 in
+	-o | --out)
+		out=${2:?--out needs a file}
+		shift 2
+		;;
+	-w | --wait)
+		wait_secs=${2:?--wait needs seconds}
+		shift 2
+		;;
+	-t | --title)
+		title=${2:?--title needs a name}
+		shift 2
+		;;
+	-c | --cwd)
+		cwd=${2:?--cwd needs a directory}
+		shift 2
+		;;
+	--patience)
+		patience=${2:?--patience needs seconds}
+		shift 2
+		;;
+	--keep)
+		keep=1
+		shift
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	--)
+		shift
+		break
+		;;
+	*) die "unknown option: $1" ;;
+	esac
+done
+
+(($#)) || die "missing command after --"
+[[ -n $out ]] || die "--out is required"
+[[ $(uname -s) == Darwin ]] || die "macOS only; use libghostty-vt/headless-ghostty on other platforms"
+[[ -d /Applications/Ghostty.app ]] || die "Ghostty.app not found"
+command -v swift >/dev/null || die "swift not found"
+command -v screencapture >/dev/null || die "screencapture not found"
+
+root=$(mktemp -d "${TMPDIR:-/tmp}/ghostty-shot.XXXXXX")
+pid=
+cleanup() {
+	if ((keep)); then
+		printf 'ghostty-window-shot: kept private instance pid=%s title=%s\n' "${pid:-unknown}" "$title" >&2
+	else
+		if [[ -n ${pid:-} ]]; then
+			kill "$pid" 2>/dev/null || true
+		fi
+	fi
+	rm -rf "$root"
+}
+trap cleanup EXIT
+
+# A launcher script because Ghostty's --initial-command takes one executable.
+{
+	printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\nexec' "$cwd"
+	printf ' %q' "$@"
+	printf '\n'
+} >"$root/launch.sh"
+chmod +x "$root/launch.sh"
+
+cat >"$root/listwin.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+let title = CommandLine.arguments[1]
+let opts: CGWindowListOption = [.optionAll]
+if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
+  for w in list {
+    let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+    let name = w[kCGWindowName as String] as? String ?? ""
+    let layer = w[kCGWindowLayer as String] as? Int ?? 0
+    let pid = w[kCGWindowOwnerPID as String] as? Int ?? 0
+    let num = w[kCGWindowNumber as String] as? Int ?? 0
+    if owner == "Ghostty" && name == title && layer == 0 {
+      print("\(pid) \(num)")
+    }
+  }
+}
+SWIFT
+swiftc -O "$root/listwin.swift" -o "$root/listwin" >/dev/null 2>&1 ||
+	swift "$root/listwin.swift" >/dev/null 2>&1 || true
+
+# Record existing Ghostty instances so cleanup can never touch the user's.
+before=$(ps -axo pid=,command= | awk '/\/Ghostty\.app\/Contents\/MacOS\/ghostty/ && !/awk/ {print $1}')
+
+open -na /Applications/Ghostty.app --args --title="$title" --initial-command="$root/launch.sh"
+
+deadline=$((SECONDS + patience))
+window=
+while ((SECONDS < deadline)); do
+	listing=
+	if [[ -x $root/listwin ]]; then
+		listing=$("$root/listwin" "$title" 2>/dev/null || true)
+	else
+		listing=$(swift "$root/listwin.swift" "$title" 2>/dev/null || true)
+	fi
+	while read -r candidate_pid candidate_window <<<"$listing"; do
+		[[ -n ${candidate_pid:-} && -n ${candidate_window:-} ]] || continue
+		if ! grep -qx "$candidate_pid" <<<"$before"; then
+			pid=$candidate_pid
+			window=$candidate_window
+			break 2
+		fi
+	done <<<"$listing"
+	sleep 0.2
+done
+[[ -n $window ]] || die "timed out waiting for Ghostty window titled '$title'"
+
+sleep "$wait_secs"
+mkdir -p "$(dirname "$out")"
+screencapture -x -o -l "$window" "$out"
+[[ -s $out ]] || die "screencapture produced no image at $out"
+printf 'ghostty-window-shot: wrote %s (window %s, pid %s)\n' "$out" "$window" "$pid"
