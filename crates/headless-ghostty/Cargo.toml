@@ -1,0 +1,28 @@
+[package]
+name = "headless-ghostty"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Headless Ghostty VT terminal runner and PNG screenshot tool"
+readme = "../../README.md"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dependencies]
+clap.workspace = true
+fontdue.workspace = true
+png.workspace = true
+portable-pty.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

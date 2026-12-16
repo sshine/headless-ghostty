@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/sshine/headless-ghostty"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+
+[workspace.dependencies]
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# Errors and serialization
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Terminal emulation and rendering
+png = "0.18"
+fontdue = "0.9"
+portable-pty = "0.9"
+regex = "1"
+unicode-width = "0.2"
+
+# Build support for the C shim
+cc = "1"
+
+# Dev dependencies
+tempfile = "3"

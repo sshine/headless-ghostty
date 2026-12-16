@@ -1,0 +1,34 @@
+# Rust
+/target/
+*.snap
+/headless-ghostty
+
+# Nix
+/.direnv/
+/result
+/hk.pkl
+
+# Scratch files from 'just cargo-nix-check', normally removed on exit
+/.Cargo.nix.check
+/.crate-hashes.check.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor backups
+*~
+\#*\#
+.*.swp
+
+# Agentic
+.claude/
+
+# This application
+dist/

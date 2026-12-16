@@ -1,0 +1,171 @@
+name: Release
+
+# One tag, one release. The tag names a commit main has already built, so the
+# Nix caches below restore rather than compile.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35, 2026-06-17
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2, 2026-01-30
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/*.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 2G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-
+          purge-created: 0
+          purge-last-accessed: P1DT12H
+          purge-primary-key: never
+      - name: Tag matches the manifest version
+        run: nix develop -c just check-version "${GITHUB_REF_NAME}"
+      - name: Build, test and lint
+        run: nix develop -c just ci
+
+  draft:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "release ${GITHUB_REF_NAME} already exists; reusing it"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --draft --generate-notes --title "${GITHUB_REF_NAME}"
+          fi
+
+  linux-x86_64:
+    needs: draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35, 2026-06-17
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2, 2026-01-30
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('**/*.nix', '**/flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 2G
+          purge: true
+          purge-prefixes: nix-${{ runner.os }}-
+          purge-created: 0
+          purge-last-accessed: P1DT12H
+          purge-primary-key: never
+      - name: Build the x86_64 Linux tarball
+        run: ./scripts/dist-linux.sh "${GITHUB_REF_NAME}" x86_64-unknown-linux-musl
+      - name: Smoke-test the x86_64 tarball
+        run: |
+          set -euo pipefail
+          stem="headless-ghostty-${GITHUB_REF_NAME}-x86_64-unknown-linux-musl"
+          tar -xzf "dist/${stem}.tar.gz" -C /tmp
+          file /tmp/headless-ghostty | grep -q 'static'
+          /tmp/headless-ghostty --version
+          /tmp/headless-ghostty --cols 20 --rows 2 --json /tmp/smoke.json \
+            -- /bin/sh -c 'printf "smoke\r\n"'
+          grep -q '"text": "smoke' /tmp/smoke.json
+          ( cd dist && sha256sum --check "${stem}.tar.gz.sha256" )
+      - name: Attach the tarball to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber
+
+  linux-aarch64:
+    needs: draft
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35, 2026-06-17
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+      - name: Build the aarch64 Linux tarball
+        run: ./scripts/dist-linux.sh "${GITHUB_REF_NAME}" aarch64-unknown-linux-musl
+      - name: Smoke-test the aarch64 tarball
+        run: |
+          set -euo pipefail
+          stem="headless-ghostty-${GITHUB_REF_NAME}-aarch64-unknown-linux-musl"
+          tar -xzf "dist/${stem}.tar.gz" -C /tmp
+          file /tmp/headless-ghostty | grep -q 'static'
+          /tmp/headless-ghostty --version
+          ( cd dist && sha256sum --check "${stem}.tar.gz.sha256" )
+      - name: Attach the tarball to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber
+
+  macos:
+    needs: draft
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35, 2026-06-17
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+      - name: Build the aarch64 tarball
+        run: nix develop -c just dist-macos "${GITHUB_REF_NAME}"
+      - name: Smoke-test the aarch64 tarball
+        run: |
+          set -euo pipefail
+          stem="headless-ghostty-${GITHUB_REF_NAME}-aarch64-apple-darwin"
+          tar -xzf "dist/${stem}.tar.gz" -C /tmp
+          /tmp/headless-ghostty --version
+          ( cd dist && shasum -a 256 -c "${stem}.tar.gz.sha256" )
+      - name: Attach the tarball to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.tar.gz.sha256 --clobber
+
+  publish:
+    needs:
+      - linux-x86_64
+      - linux-aarch64
+      - macos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, 2026-07-16
+      - name: Every tarball has its sidecar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          names="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')"
+          for name in $names; do
+            case "$name" in
+              *.tar.gz)
+                echo "$names" | grep -qx "$name.sha256" \
+                  || { echo "no sidecar for $name" >&2; exit 1; }
+                ;;
+            esac
+          done
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${GITHUB_REF_NAME}" --draft=false
